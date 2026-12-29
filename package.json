@@ -1,0 +1,13 @@
+{
+  "name": "ecopyprint-monorepo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Ecopy Print Hub — Super Admin, Shop Owner Portal & Local Auto-Print Agent",
+  "scripts": {
+    "seed": "npm --prefix server run seed",
+    "dev:server": "npm --prefix server run dev",
+    "dev:client": "npm --prefix client run dev",
+    "dev:agent": "npm --prefix agent start",
+    "build": "npm --prefix client run build"
+  }
+}

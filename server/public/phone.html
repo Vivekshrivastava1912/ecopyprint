@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ecopy Live Phone Receiver</title>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: #0f172a; color: #f8fafc; padding: 16px; }
+    .card { background: #1e293b; border: 1px solid #334155; border-radius: 14px; padding: 16px; margin-bottom: 14px; }
+    .header { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+    .badge { padding: 4px 10px; border-radius: 999px; font-size: 11px; font-weight: 700; }
+    .live { background: #064e3b; color: #6ee7b7; border: 1px solid #10b981; }
+    .err { background: #7f1d1d; color: #fca5a5; border: 1px solid #ef4444; }
+    .paused { background: #78350f; color: #fcd34d; border: 1px solid #f59e0b; }
+    .btn { width: 100%; border: 0; border-radius: 10px; padding: 12px; font-weight: 700; font-size: 14px; cursor: pointer; }
+    .btn-primary { background: #10b981; color: #022c22; }
+    .btn-dark { background: #0f172a; color: #fff; border: 1px solid #475569; margin-top: 8px; }
+    .job-img { width: 100%; max-height: 260px; object-fit: contain; border-radius: 10px; background: #fff; margin: 10px 0; }
+    .bw { filter: grayscale(100%); }
+    .meta { font-size: 12px; color: #cbd5e1; line-height: 1.5; }
+    .mono { font-family: ui-monospace, monospace; font-weight: 700; }
+    .empty { text-align: center; padding: 40px 16px; color: #94a3b8; font-size: 13px; }
+    .copies-grid { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+    .copy-pill { background: #334155; color: #fff; padding: 4px 8px; border-radius: 6px; font-size: 11px; text-decoration: none; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="header">
+      <div>
+        <div style="font-size:16px;font-weight:900;letter-spacing:.5px;">ECOPY PHONE RECEIVER</div>
+        <div id="kioskLabel" class="meta mono">Connecting...</div>
+      </div>
+      <span id="statusBadge" class="badge paused">CONNECTING</span>
+    </div>
+    <div style="margin-top:10px;display:flex;align-items:center;justify-content:space-between;font-size:12px;color:#cbd5e1;">
+      <label style="display:flex;align-items:center;gap:6px;">
+        <input type="checkbox" id="autoDownload" checked />
+        Auto-download exact copies to phone
+      </label>
+      <span id="queueInfo" class="mono">Q: 0</span>
+    </div>
+  </div>
+
+  <div id="jobsContainer">
+    <div class="card empty">Waiting for new print jobs from server...<br/>Keep this page open on your phone.</div>
+  </div>
+
+  <script>
+    const params = new URLSearchParams(window.location.search);
+    const kiosk = params.get('kiosk') || '';
+    const key = params.get('key') || '';
+    const statusBadge = document.getElementById('statusBadge');
+    const kioskLabel = document.getElementById('kioskLabel');
+    const queueInfo = document.getElementById('queueInfo');
+    const jobsContainer = document.getElementById('jobsContainer');
+    const autoDownloadEl = document.getElementById('autoDownload');
+
+    const receivedJobs = [];
+    let isPolling = false;
+
+    if (!kiosk || !key) {
+      kioskLabel.textContent = 'Invalid URL (missing kiosk or key)';
+      statusBadge.textContent = 'ERROR';
+      statusBadge.className = 'badge err';
+    } else {
+      kioskLabel.textContent = `Kiosk: ${kiosk} • Live Server Sync`;
+      pollServer();
+      setInterval(pollServer, 2000);
+    }
+
+    function triggerDownload(url, filename) {
+      const a = document.createElement('a');
+      a.href = `/api/phone/file-proxy?url=${encodeURIComponent(url)}&name=${encodeURIComponent(filename)}`;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    }
+
+    function renderJobs() {
+      if (receivedJobs.length === 0) {
+        jobsContainer.innerHTML = `<div class="card empty">Connected! Waiting for paid print jobs on <strong class="mono">${kiosk}</strong>...</div>`;
+        return;
+      }
+
+      jobsContainer.innerHTML = receivedJobs.map((job) => {
+        const ext = (job.fileType || 'jpg').toLowerCase() === 'jpeg' ? 'jpg' : (job.fileType || 'jpg').toLowerCase();
+        const modeTag = job.isColor ? 'COLOR' : 'BW';
+        const links = [];
+        for (let c = 1; c <= job.copies; c++) {
+          job.files.forEach((f, idx) => {
+            const pTag = job.files.length > 1 ? `_p${idx + 1}` : '';
+            const fname = `${job.jobId}_${modeTag}_copy${c}of${job.copies}${pTag}.${ext}`;
+            links.push(`<a class="copy-pill" href="/api/phone/file-proxy?url=${encodeURIComponent(f.url)}&name=${encodeURIComponent(fname)}">Copy ${c}${job.files.length > 1 ? ' P' + (idx + 1) : ''}</a>`);
+          });
+        }
+        const firstUrl = job.files[0]?.url || '';
+        const isPdf = ext === 'pdf';
+        return `
+          <div class="card">
+            <div class="header">
+              <span class="mono" style="font-size:14px;">${job.jobId}</span>
+              <span class="badge live">${job.deliveredStatus}</span>
+            </div>
+            <div class="meta" style="margin-top:4px;">
+              <strong>${job.fileName}</strong><br/>
+              ${job.copies} Copy(s) • ${modeTag} • ${job.isDuplex ? 'Duplex' : 'Single'} • ₹${Number(job.totalCost || 0).toFixed(2)}
+            </div>
+            ${!isPdf && firstUrl ? `<img class="job-img ${job.isColor ? '' : 'bw'}" src="${firstUrl}" />` : ''}
+            <div class="copies-grid">${links.join('')}</div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    async function pollServer() {
+      if (isPolling) return;
+      isPolling = true;
+      try {
+        const res = await fetch(`/api/phone/next?kiosk=${encodeURIComponent(kiosk)}&key=${encodeURIComponent(key)}`);
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Connection error');
+
+        queueInfo.textContent = `Q: ${data.queueCount ?? 0}`;
+        if (data.paused) {
+          statusBadge.textContent = 'PAUSED';
+          statusBadge.className = 'badge paused';
+          return;
+        }
+
+        statusBadge.textContent = 'CONNECTED';
+        statusBadge.className = 'badge live';
+
+        if (data.job) {
+          const job = data.job;
+          job.deliveredStatus = 'RECEIVED';
+          receivedJobs.unshift(job);
+          renderJobs();
+
+          // Auto-download EXACT N copies directly from server to phone Downloads folder
+          if (autoDownloadEl.checked) {
+            const ext = (job.fileType || 'jpg').toLowerCase() === 'jpeg' ? 'jpg' : (job.fileType || 'jpg').toLowerCase();
+            const modeTag = job.isColor ? 'COLOR' : 'BW';
+            let delay = 0;
+            for (let c = 1; c <= job.copies; c++) {
+              job.files.forEach((f, idx) => {
+                const pTag = job.files.length > 1 ? `_p${idx + 1}` : '';
+                const fname = `${job.jobId}_${modeTag}_copy${c}of${job.copies}${pTag}.${ext}`;
+                setTimeout(() => triggerDownload(f.url, fname), delay);
+                delay += 450;
+              });
+            }
+          }
+
+          // Mark COMPLETED back on MongoDB server so dashboards & customer web update instantly!
+          await fetch('/api/phone/complete', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ kioskId: kiosk, key, jobId: job.jobId })
+          });
+          job.deliveredStatus = 'COMPLETED';
+          renderJobs();
+        }
+      } catch (err) {
+        statusBadge.textContent = 'OFFLINE';
+        statusBadge.className = 'badge err';
+      } finally {
+        isPolling = false;
+      }
+    }
+  </script>
+</body>
+</html>
