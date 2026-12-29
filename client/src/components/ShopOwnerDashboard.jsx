@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { apiFetch } from '../api';
 import JobPreviewDrawer, { triggerBrowserPrint } from './JobPreviewDrawer';
+import { downloadShopConnectorBat } from '../utils/downloadConnector';
 
 const STATUS_BADGE = {
   QUEUED: 'bg-amber-50 text-amber-700 border-amber-200',
@@ -147,6 +148,21 @@ export default function ShopOwnerDashboard({ kioskIdOverride, isSuperAdminView =
     const interval = setInterval(loadOverview, 2000);
     return () => clearInterval(interval);
   }, [loadOverview, scanDevices]);
+
+  // Auto-detect when the shop owner starts the downloaded Connector on their PC (no manual refresh needed!)
+  useEffect(() => {
+    if (!driverHealth?.bridgeRequired || bridgeConnected) return undefined;
+    const check = setInterval(() => {
+      fetch(`${LOCAL_BRIDGE_URL}/health`, { signal: AbortSignal.timeout(1000) })
+        .then((r) => {
+          if (r.ok) {
+            scanDevices();
+          }
+        })
+        .catch(() => {});
+    }, 3500);
+    return () => clearInterval(check);
+  }, [driverHealth?.bridgeRequired, bridgeConnected, scanDevices]);
 
   const handleConnect = async (device) => {
     setConnectingId(device.id || device.ip);
@@ -389,17 +405,46 @@ export default function ShopOwnerDashboard({ kioskIdOverride, isSuperAdminView =
 
             {/* Windows Driver & Silent Print Tools Health Strip */}
             {driverHealth && driverHealth.bridgeRequired && !bridgeConnected && (
-              <div className="px-5 py-3 bg-amber-50 border-b border-amber-200 text-xs text-amber-900 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <div>
-                  <p className="font-bold flex items-center gap-1.5">
-                    <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
-                    Local PC Bridge Not Detected on This Computer
-                  </p>
-                  <p className="text-[11px] text-amber-800 mt-0.5">
-                    To detect USB phones, printers & Windows drivers on the live website, run{' '}
-                    <code className="bg-white border border-amber-200 px-1 rounded font-mono">ecopyprint\agent\START_AGENT.bat</code>{' '}
-                    on this Windows shop PC, then click <strong>Scan Devices</strong>.
-                  </p>
+              <div className="px-5 py-4 bg-amber-50 border-b border-amber-200 text-xs text-amber-950 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="space-y-1">
+                    <p className="font-bold flex items-center gap-1.5 text-amber-950">
+                      <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                      Connect This Windows Shop PC (1-Time Setup)
+                    </p>
+                    <p className="text-[11px] text-amber-800 leading-snug">
+                      1. Click <strong>Download Connector</strong> & double-click it once (already configured for <strong>{shop.kioskId}</strong>).<br />
+                      2. This page auto-detects your USB phone, printers & Windows drivers within 3 seconds.
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const apiBaseUrl = import.meta.env.VITE_API_URL || window.location.origin;
+                        downloadShopConnectorBat({
+                          kioskId: shop.kioskId,
+                          agentKey: shop.agentKey || '',
+                          apiBaseUrl
+                        });
+                        setInfoMsg(`Downloaded Ecopy-Connector-${shop.kioskId}.bat — double-click it to connect this PC!`);
+                        setTimeout(() => setInfoMsg(''), 6000);
+                      }}
+                      className="px-3.5 py-2 rounded-md bg-black hover:bg-zinc-800 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      Download Connector ({shop.kioskId})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={scanDevices}
+                      className="px-3 py-2 rounded-md border border-amber-300 bg-white hover:bg-amber-100 text-amber-900 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${scanning ? 'animate-spin' : ''}`} />
+                      Check Again
+                    </button>
+                  </div>
                 </div>
               </div>
             )}
