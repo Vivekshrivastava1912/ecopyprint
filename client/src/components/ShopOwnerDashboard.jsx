@@ -49,6 +49,7 @@ export default function ShopOwnerDashboard({ kioskIdOverride, isSuperAdminView =
   const [wifiIp, setWifiIp] = useState('');
   const [wifiPort, setWifiPort] = useState('9100');
   const [driverHealth, setDriverHealth] = useState(null);
+  const [bridgeConnected, setBridgeConnected] = useState(false);
   const [installingAction, setInstallingAction] = useState('');
 
   const query = kioskIdOverride ? `?kioskId=${encodeURIComponent(kioskIdOverride)}` : '';
@@ -72,18 +73,19 @@ export default function ShopOwnerDashboard({ kioskIdOverride, isSuperAdminView =
     try {
       // 1. Try local Windows PC Hardware Bridge first (works even when dashboard is deployed on Vercel!)
       try {
-        const bridgeCheck = await fetch(`${LOCAL_BRIDGE_URL}/health`, { signal: AbortSignal.timeout(1200) });
+        const bridgeCheck = await fetch(`${LOCAL_BRIDGE_URL}/health`, { signal: AbortSignal.timeout(1500) });
         if (bridgeCheck.ok) {
           const [bDev, bDrv] = await Promise.all([
             fetch(`${LOCAL_BRIDGE_URL}/devices`).then((r) => r.json()),
             fetch(`${LOCAL_BRIDGE_URL}/drivers`).then((r) => r.json()).catch(() => null)
           ]);
+          setBridgeConnected(true);
           setDevices(bDev.devices || []);
           if (bDrv?.health) setDriverHealth(bDrv.health);
           return;
         }
       } catch {
-        // Bridge not running — fall back to backend connector API (works when server runs locally)
+        setBridgeConnected(false);
       }
 
       const [devRes, drvRes] = await Promise.all([
@@ -91,7 +93,12 @@ export default function ShopOwnerDashboard({ kioskIdOverride, isSuperAdminView =
         apiFetch(`/api/connector/drivers${query}`).catch(() => null)
       ]);
       setDevices(devRes.devices || []);
-      if (drvRes?.health) setDriverHealth(drvRes.health);
+      // Only show driverHealth from backend if backend itself runs on Windows (never show Linux cloud as "Spooler STOPPED")
+      if (drvRes?.health?.platform === 'win32') {
+        setDriverHealth(drvRes.health);
+      } else {
+        setDriverHealth({ platform: drvRes?.health?.platform || 'linux', bridgeRequired: true });
+      }
     } catch (err) {
       setError(err.message);
     } finally {
@@ -381,7 +388,23 @@ export default function ShopOwnerDashboard({ kioskIdOverride, isSuperAdminView =
             )}
 
             {/* Windows Driver & Silent Print Tools Health Strip */}
-            {driverHealth && (
+            {driverHealth && driverHealth.bridgeRequired && !bridgeConnected && (
+              <div className="px-5 py-3 bg-amber-50 border-b border-amber-200 text-xs text-amber-900 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <p className="font-bold flex items-center gap-1.5">
+                    <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                    Local PC Bridge Not Detected on This Computer
+                  </p>
+                  <p className="text-[11px] text-amber-800 mt-0.5">
+                    To detect USB phones, printers & Windows drivers on the live website, run{' '}
+                    <code className="bg-white border border-amber-200 px-1 rounded font-mono">ecopyprint\agent\START_AGENT.bat</code>{' '}
+                    on this Windows shop PC, then click <strong>Scan Devices</strong>.
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {driverHealth && !driverHealth.bridgeRequired && (
               <div className="px-5 py-3 bg-slate-50/70 border-b border-slate-200 space-y-2">
                 <div className="flex flex-wrap items-center gap-2 text-[10px] font-bold">
                   <span
